@@ -1,5 +1,3 @@
-# Awy
-Visibility
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
