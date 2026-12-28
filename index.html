@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>سهرة</title>
+<style>
+:root{--bg:#f2f2f7;--card:#fff;--text:#1c1c1e;--soft:#e9e9ef;--blue:#3d7be0}
+@media(prefers-color-scheme:dark){:root{--bg:#111114;--card:#1c1c1f;--text:#f5f5f7;--soft:#2c2c31;--blue:#5b95f0}}
+*{box-sizing:border-box}
+body{margin:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:var(--bg);color:var(--text);font:17px -apple-system,system-ui,sans-serif}
+h1{font-size:34px;margin:0;padding:18px 16px 8px}
+.card{background:var(--card);border-radius:18px;padding:12px;margin:0 12px 12px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+input,button,label.btn{font:inherit;border:0;border-radius:12px;padding:12px 16px;background:var(--soft);color:var(--text)}
+button,label.btn{cursor:pointer;text-align:center;flex:1}
+input{flex:1;min-width:120px}
+.blue{background:var(--blue)!important;color:#fff!important;font-weight:600}
+button.off{background:#d9606a;color:#fff}
+#status{margin:0;padding:0 20px 10px;color:var(--blue);font-size:15px}
+#movie{width:100%;height:42vh;background:#000;border-radius:12px;display:block;margin-bottom:10px}
+.cams{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cams video{width:100%;aspect-ratio:1;object-fit:cover;background:var(--soft);border-radius:14px}
+#log{height:180px;overflow-y:auto;margin-bottom:8px}
+#log p{background:var(--soft);border-radius:16px;padding:8px 12px;margin:0 0 6px;overflow-wrap:anywhere}
+main{max-width:700px;margin:auto}
+#room:fullscreen{background:var(--bg);overflow:auto}
+#room:fullscreen #movie{height:75vh}
+</style>
+</head>
+<body>
+<main>
+<h1>سهرة</h1>
+<p id="status">اكتب اسمك، ثم أنشئ غرفة أو ادخل برمز.</p>
+<div class="card row">
+  <input id="nick" placeholder="اسمك">
+  <input id="code" placeholder="رمز الغرفة" inputmode="numeric">
+  <button id="create" class="blue">أنشئ غرفة</button>
+  <button id="enter">ادخل</button>
+  <button id="copy" hidden>انسخ رابط الدعوة</button>
+</div>
+<div id="room">
+  <div class="card">
+    <video id="movie" controls playsinline controlslist="nofullscreen"></video>
+    <div class="row">
+      <label class="btn blue">اختر الفيلم<input id="file" type="file" accept="video/*" hidden></label>
+      <button id="full">ملء الشاشة</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="cams">
+      <video id="them" autoplay playsinline></video>
+      <video id="me" autoplay playsinline muted></video>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="mic">كتم المايك</button>
+      <button id="cam">إطفاء الكام</button>
+    </div>
+  </div>
+</div>
+<div class="card">
+  <div id="log"></div>
+  <form id="chat" class="row"><input id="msg" placeholder="اكتب رسالة" autocomplete="off"><button class="blue" style="flex:0">أرسل</button></form>
+</div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const movie = $('movie');
+let stream, peer, conn, room, filmName = '', quietUntil = 0;
+const say = t => $('status').textContent = t;
+const myName = () => $('nick').value.trim() || 'صاحبك';
+const send = d => { if (conn && conn.open) conn.send(d); };
+function add(t) {
+  const p = document.createElement('p');
+  p.textContent = t;
+  $('log').append(p);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+$('nick').value = localStorage.getItem('nick') || '';
+$('nick').oninput = () => localStorage.setItem('nick', $('nick').value);
+$('code').value = new URLSearchParams(location.search).get('room') || '';
+async function media() {
+  if (stream) return;
+  const audio = {echoCancellation: true, noiseSuppression: true};
+  try { stream = await navigator.mediaDevices.getUserMedia({audio, video: {width: 480}}); }
+  catch (e) { stream = await navigator.mediaDevices.getUserMedia({audio}); }
+  $('me').srcObject = stream;
+}
+function sync() {
+  if (movie.src && Date.now() > quietUntil)
+    send({type: 'sync', time: movie.currentTime, paused: movie.paused});
+}
+function receive(d) {
+  if (d.type === 'chat') add(d.name + ': ' + d.text);
+  if (d.type === 'film') add(d.name === filmName ? 'نفس الفيلم عندكم ✅' : 'صاحبك اختار: ' + d.name);
+  if (d.type === 'ask') sync();
+  if (d.type === 'sync' && movie.src) {
+    quietUntil = Date.now() + 800;
+    if (Math.abs(movie.currentTime - d.time) > 0.6) movie.currentTime = d.time;
+    if (d.paused) movie.pause();
+    else movie.play().catch(() => say('اضغط تشغيل على الفيلم'));
+  }
+}
+function link(c) {
+  if (conn && conn.open) return c.close();
+  conn = c;
+  c.on('open', () => {
+    say('متصلين ✅');
+    if (filmName) send({type: 'film', name: filmName});
+    sync();
+  });
+  c.on('data', receive);
+  c.on('close', () => say('صاحبك طلع من الغرفة'));
+}
+const showCall = call => call.on('stream', s => $('them').srcObject = s);
+async function start(isHost) {
+  const code = isHost ? String(Math.floor(100000 + Math.random() * 900000)) : $('code').value.trim();
+  if (!code) return say('اكتب رمز الغرفة');
+  try { await media(); }
+  catch (e) { return say('اسمح للمايك والكام من إعدادات المتصفح'); }
+  if (peer) peer.destroy();
+  conn = null;
+  room = code;
+  say('جاري الاتصال…');
+  peer = isHost ? new Peer('sahra-' + code) : new Peer();
+  peer.on('open', () => {
+    if (isHost) { $('copy').hidden = false; return say('رمز الغرفة: ' + code); }
+    link(peer.connect('sahra-' + code));
+    showCall(peer.call('sahra-' + code, stream));
+  });
+  peer.on('connection', link);
+  peer.on('call', call => {
+    if (conn && call.peer !== conn.peer) return call.close();
+    call.answer(stream);
+    showCall(call);
+  });
+  peer.on('error', e => say('ما تم الاتصال: ' + e.type));
+}
+$('create').onclick = () => start(true);
+$('enter').onclick = () => start(false);
+$('copy').onclick = () => navigator.clipboard.writeText(location.origin + location.pathname + '?room=' + room)
+  .then(() => say('تم نسخ الرابط، أرسله لصاحبك'));
+$('file').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  filmName = f.name;
+  movie.src = URL.createObjectURL(f);
+  send({type: 'film', name: filmName});
+};
+movie.onloadedmetadata = () => send({type: 'ask'});
+movie.onerror = () => say('صيغة الفيلم ما تشتغل، جرّب MP4');
+movie.onplay = movie.onpause = movie.onseeked = sync;
+$('chat').onsubmit = e => {
+  e.preventDefault();
+  const text = $('msg').value.trim();
+  if (!text) return;
+  if (!conn || !conn.open) return say('ما فيه أحد متصل للحين');
+  send({type: 'chat', name: myName(), text});
+  add(myName() + ': ' + text);
+  $('msg').value = '';
+};
+function toggle(kind, id, onText, offText) {
+  const track = stream && stream.getTracks().find(t => t.kind === kind);
+  if (!track) return;
+  track.enabled = !track.enabled;
+  $(id).textContent = track.enabled ? onText : offText;
+  $(id).classList.toggle('off', !track.enabled);
+}
+$('mic').onclick = () => toggle('audio', 'mic', 'كتم المايك', 'تشغيل المايك');
+$('cam').onclick = () => toggle('video', 'cam', 'إطفاء الكام', 'تشغيل الكام');
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('room').requestFullscreen?.();
+</script>
+</body>
+</html>
